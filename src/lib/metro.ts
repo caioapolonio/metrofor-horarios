@@ -189,7 +189,7 @@ function buildLine(raw: RawLine): Line {
     timetables,
     byDate: raw.byDate,
     weekly: raw.weekly as Record<DayKey, number | null>,
-    exceptions: raw.exceptions.map((e) => ({ date: e.date, timetable: e.variant })),
+    exceptions: raw.exceptions.map((e: { date: string; variant: number | null }) => ({ date: e.date, timetable: e.variant })),
     integrations: [],
   }
 }

@@ -1,0 +1,63 @@
+name: Atualizar horários do Metrofor
+
+on:
+  schedule:
+    - cron: '17 6 * * *' # 03h17 em Fortaleza
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  statuses: read
+
+concurrency:
+  group: horarios-producao
+  cancel-in-progress: false
+
+jobs:
+  atualizar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: false
+      - name: Coletar os horários oficiais
+        run: uv run scripts/scrape_schedules.py
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: package.json
+      - name: Verificar a compatibilidade da grade com o site
+        run: |
+          bun install --frozen-lockfile
+          bun run next typegen
+          bun run tsc --noEmit
+      - name: Publicar a grade
+        id: publicar
+        run: |
+          git add -- src/data/schedules.json
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Atualizar grade oficial do Metrofor"
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Aguardar a publicação na Vercel
+        if: steps.publicar.outputs.sha != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.publicar.outputs.sha }}
+        run: |
+          for tentativa in {1..60}; do
+            estado=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '.statuses | map(select(.context == "Vercel")) | first | .state // "pending"')
+            case "$estado" in
+              success) exit 0 ;;
+              failure|error) echo "::error::A Vercel recusou a publicação"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Não houve confirmação da Vercel para $SHA"
+          exit 1

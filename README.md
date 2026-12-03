@@ -68,7 +68,9 @@ O site abre em http://localhost:3217. A porta é fixa para bater com a restriç�
 
 ### Atualizar os horários
 
-A grade baixada cobre três semanas a partir do dia em que o script rodou, então vale atualizar antes de publicar:
+O [GitHub Actions](https://github.com/caioapolonio/metrofor-horarios/actions/workflows/horarios.yml) consulta as sete linhas diariamente às 03h17 de Fortaleza. A coleta cobre o dia e as três semanas seguintes. A execução confere os dados, envia a grade à branch principal e acompanha o deploy da Vercel. Se a consulta falhar, o site continua com a última grade publicada. Para antecipar a atualização, use **Run workflow** na mesma página.
+
+Para rodar a coleta localmente:
 
 ```bash
 bun run data:schedules

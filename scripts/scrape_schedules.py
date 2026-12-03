@@ -15,14 +15,15 @@ Writes: src/data/schedules.json
 from __future__ import annotations
 
 import argparse
-import concurrent.futures as cf
 import hashlib
 import html
 import io
 import json
 import re
 import sys
+import time
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter
@@ -57,10 +58,20 @@ class Session:
         req = urllib.request.Request(
             BASE + path, data=body, headers={"User-Agent": UA, "Referer": referer}
         )
-        with self.opener.open(req, timeout=180) as res:
-            return res.read()
+        for attempt in range(3):
+            try:
+                with self.opener.open(req, timeout=60) as res:
+                    return res.read()
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                    raise
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                if attempt == 2:
+                    raise
+            time.sleep(3 * (attempt + 1))
+        raise RuntimeError("Metrofor request failed")
 
-    def line_page(self, line_id: int) -> str:
+    def line_page(self, line_id: int, day: datetime | None = None) -> str:
         home = self.request("/").decode()
         token = csrf(home)
         return self.request(
@@ -70,18 +81,17 @@ class Session:
                 "pk": line_id,
                 "estacao_origem": 0,
                 "estacao_destino": 0,
-                "dt_viagem": "",
+                "dt_viagem": day.strftime("%Y-%m-%dT04:00") if day else "",
                 "latitude": "",
                 "longitude": "",
             },
         ).decode()
 
-    def timetable_pdf(self, line_id: int, day: datetime) -> bytes:
-        page = self.line_page(line_id)
+    def timetable_pdf(self, line_id: int, day: datetime, token: str) -> bytes:
         return self.request(
             "/grade_horarios_to_pdf",
             {
-                "csrfmiddlewaretoken": csrf(page),
+                "csrfmiddlewaretoken": token,
                 "pk": line_id,
                 "rota": "",
                 "latitude": "",
@@ -146,7 +156,7 @@ def parse_line_page(page: str) -> dict:
     }
 
 
-def parse_pdf(data: bytes, stations: list[dict]) -> list[dict]:
+def parse_pdf(data: bytes, stations: list[dict], day: datetime) -> list[dict]:
     """Return one entry per direction with the station order and the trips."""
     by_name = {norm(s["name"]): s["id"] for s in stations}
     directions: dict[str, dict] = {}
@@ -158,6 +168,8 @@ def parse_pdf(data: bytes, stations: list[dict]) -> list[dict]:
                 if text.strip():
                     raise ValueError("unexpected timetable PDF layout")
                 continue
+            if not directions and f"Viagem Simulada para {day:%d/%m/%Y}" not in text:
+                raise ValueError(f"unexpected date in timetable for {day:%Y-%m-%d}")
             key = f"{m.group(1).strip()}|{m.group(2).strip()}"
             words = page.extract_words(keep_blank_chars=True, x_tolerance=2, y_tolerance=2)
             rows: dict[int, list[dict]] = {}
@@ -165,6 +177,7 @@ def parse_pdf(data: bytes, stations: list[dict]) -> list[dict]:
                 rows.setdefault(round(w["top"] / 3), []).append(w)
             header = None
             columns: list[tuple[float, int]] = []
+            parsed_trips = 0
             for top in sorted(rows):
                 line = sorted(rows[top], key=lambda w: w["x0"])
                 if line and line[0]["text"].strip() == "Viagem":
@@ -191,6 +204,9 @@ def parse_pdf(data: bytes, stations: list[dict]) -> list[dict]:
                     {"from": m.group(1).strip(), "to": m.group(2).strip(), "stationIds": [c[1] for c in columns], "trips": []},
                 )
                 d["trips"].append([trip.get(sid) for sid in d["stationIds"]])
+                parsed_trips += 1
+            if parsed_trips == 0:
+                raise ValueError(f"no trips parsed from timetable page for {day:%Y-%m-%d}")
     return list(directions.values())
 
 
@@ -200,40 +216,46 @@ def upcoming_days(count: int) -> list[datetime]:
 
 
 def scrape(from_dir: Path | None, weeks: int) -> dict:
-    session = Session()
     days = upcoming_days(weeks * 7)
     lines = []
     for line_id in LINE_IDS:
+        session = Session()
+        token = None
         info_path = from_dir / f"stations_{line_id}_{days[0]:%Y-%m-%d}.json" if from_dir else None
         if info_path and info_path.exists():
             info = json.loads(info_path.read_text())
         else:
-            info = parse_line_page(session.line_page(line_id))
+            page = session.line_page(line_id)
+            token = csrf(page)
+            info = parse_line_page(page)
             if info_path:
                 info_path.parent.mkdir(parents=True, exist_ok=True)
                 info_path.write_text(json.dumps(info, ensure_ascii=False))
         print(f"[{line_id}] {info['name']}: {len(info['stations'])} stations", file=sys.stderr)
 
-        def fetch(day: datetime, line_id=line_id) -> bytes:
+        def fetch(day: datetime) -> bytes:
+            nonlocal token
             if from_dir:
                 path = from_dir / f"{line_id}_{day:%Y-%m-%d}.pdf"
                 if path.exists():
                     return path.read_bytes()
-            data = Session().timetable_pdf(line_id, day)
+            if token is None:
+                token = csrf(session.line_page(line_id))
+            data = session.timetable_pdf(line_id, day, token)
             if from_dir:
                 from_dir.mkdir(parents=True, exist_ok=True)
                 (from_dir / f"{line_id}_{day:%Y-%m-%d}.pdf").write_bytes(data)
             return data
 
-        with cf.ThreadPoolExecutor(max_workers=4) as pool:
-            pdfs = list(pool.map(fetch, days))
-
         # One entry per distinct timetable; None means no service that day
         variants: list[list[dict]] = []
         by_date: dict[str, int | None] = {}
-        for day, data in zip(days, pdfs):
-            directions = parse_pdf(data, info["stations"])
+        for day in days:
+            directions = parse_pdf(fetch(day), info["stations"], day)
             if not directions:
+                confirmation = Session().line_page(line_id, day)
+                if "Escalas não cadastradas" not in confirmation:
+                    raise ValueError(f"unconfirmed empty timetable for line {line_id} on {day:%Y-%m-%d}")
                 by_date[day.strftime("%Y-%m-%d")] = None
                 continue
             digest = hashlib.sha1(json.dumps(directions, sort_keys=True).encode()).hexdigest()
