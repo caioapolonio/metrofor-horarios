@@ -6,7 +6,7 @@
 
 For every line, it downloads the "Tabela de Horários" PDF for each of the next
 days, parses the grid and keeps each distinct timetable once. Every weekday
-points to its usual timetable; dates that differ are listed as exceptions.
+is grouped for browsing; a separate calendar records the exact result for each date.
 
 Usage: uv run scripts/scrape_schedules.py [--from-dir DIR] [--weeks 3]
 Writes: src/data/schedules.json
@@ -150,15 +150,13 @@ def parse_pdf(data: bytes, stations: list[dict]) -> list[dict]:
     """Return one entry per direction with the station order and the trips."""
     by_name = {norm(s["name"]): s["id"] for s in stations}
     directions: dict[str, dict] = {}
-    try:
-        pdf = pdfplumber.open(io.BytesIO(data))
-    except Exception:
-        return []
-    with pdf:
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
         for page in pdf.pages:
             text = page.extract_text() or ""
             m = re.search(r"SENTIDO (.+?) ATÉ (.+)", text)
             if not m:
+                if text.strip():
+                    raise ValueError("unexpected timetable PDF layout")
                 continue
             key = f"{m.group(1).strip()}|{m.group(2).strip()}"
             words = page.extract_words(keep_blank_chars=True, x_tolerance=2, y_tolerance=2)
@@ -198,7 +196,7 @@ def parse_pdf(data: bytes, stations: list[dict]) -> list[dict]:
 
 def upcoming_days(count: int) -> list[datetime]:
     today = datetime.now(FORTALEZA).replace(hour=0, minute=0, second=0, microsecond=0)
-    return [today + timedelta(days=i) for i in range(1, count + 1)]
+    return [today + timedelta(days=i) for i in range(count + 1)]
 
 
 def scrape(from_dir: Path | None, weeks: int) -> dict:
@@ -206,7 +204,14 @@ def scrape(from_dir: Path | None, weeks: int) -> dict:
     days = upcoming_days(weeks * 7)
     lines = []
     for line_id in LINE_IDS:
-        info = parse_line_page(session.line_page(line_id))
+        info_path = from_dir / f"stations_{line_id}_{days[0]:%Y-%m-%d}.json" if from_dir else None
+        if info_path and info_path.exists():
+            info = json.loads(info_path.read_text())
+        else:
+            info = parse_line_page(session.line_page(line_id))
+            if info_path:
+                info_path.parent.mkdir(parents=True, exist_ok=True)
+                info_path.write_text(json.dumps(info, ensure_ascii=False))
         print(f"[{line_id}] {info['name']}: {len(info['stations'])} stations", file=sys.stderr)
 
         def fetch(day: datetime, line_id=line_id) -> bytes:
@@ -238,7 +243,7 @@ def scrape(from_dir: Path | None, weeks: int) -> dict:
                 keys.append(digest)
             by_date[day.strftime("%Y-%m-%d")] = keys.index(digest)
 
-        # The regular timetable of a weekday is the one most days share;
+        # Group similar days for the timetable picker only;
         # the dates that disagree (holidays, elections...) become exceptions
         weekly: dict[str, int | None] = {}
         for i, wd in enumerate(WEEKDAYS):
@@ -257,6 +262,7 @@ def scrape(from_dir: Path | None, weeks: int) -> dict:
                 "id": line_id,
                 **info,
                 "timetables": [{"directions": v} for v in variants],
+                "byDate": by_date,
                 "weekly": weekly,
                 "exceptions": exceptions,
             }

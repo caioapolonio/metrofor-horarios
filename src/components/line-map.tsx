@@ -93,7 +93,7 @@ export function LineMap({ line, now, selected, onSelect, onShowList }: Props) {
                           </span>
                         ))
                       ) : (
-                        <span className="text-sm text-muted">sem trens</span>
+                        <span className="text-sm text-muted">sem partidas na grade</span>
                       )}
                     </div>
                   )

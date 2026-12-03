@@ -53,6 +53,7 @@ export type Line = {
   path: [number, number][]
   /** directions[0] runs down the station list, directions[1] runs up; null when that way has no trips */
   timetables: { directions: [Direction | null, Direction | null] }[]
+  byDate: Partial<Record<string, number | null>>
   weekly: Record<DayKey, number | null>
   exceptions: { date: string; timetable: number | null }[]
   integrations: Integration[]
@@ -186,6 +187,7 @@ function buildLine(raw: RawLine): Line {
     stations,
     path: startsAtFirst ? path : [...path].reverse(),
     timetables,
+    byDate: raw.byDate,
     weekly: raw.weekly as Record<DayKey, number | null>,
     exceptions: raw.exceptions.map((e) => ({ date: e.date, timetable: e.variant })),
     integrations: [],
@@ -247,8 +249,7 @@ export const cities: City[] = ['Fortaleza', 'Sobral', 'Cariri']
 
 export function calendarOf(line: Line): ServiceCalendar {
   return {
-    weekly: line.weekly,
-    exceptions: line.exceptions,
+    byDate: line.byDate,
     spans: line.timetables.map(({ directions }) => {
       const times = directions.flatMap(
         (d) => d?.trips.flatMap((t) => t.filter((x): x is number => x !== null)) ?? [],

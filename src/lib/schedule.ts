@@ -1,20 +1,18 @@
 import type { Direction, Line } from './metro'
-import { addDays, type ClockNow, dayOf } from './time'
+import { addDays, type ClockNow } from './time'
 
 export type DirectionIndex = 0 | 1
 
 /** How far ahead to look for the next train; covers the whole published timetable */
 const LOOKAHEAD_DAYS = 35
 
-export function timetableIndexFor(line: Line, date: string) {
-  const exception = line.exceptions.find((e) => e.date === date)
-  if (exception) return exception.timetable
-  return line.weekly[dayOf(date)]
+export function timetableIndexFor(calendar: Pick<Line, 'byDate'>, date: string) {
+  return calendar.byDate[date]
 }
 
 export function directionsFor(line: Line, date: string) {
   const index = timetableIndexFor(line, date)
-  return index === null ? null : line.timetables[index].directions
+  return index == null ? null : line.timetables[index].directions
 }
 
 /** Departure times (minutes) from a station; null when the station ends that direction */
@@ -68,25 +66,22 @@ export function towards(line: Line, dir: DirectionIndex) {
 }
 
 export type ServiceStatus =
-  { kind: 'running'; until: number } | { kind: 'later'; date: string; at: number } | { kind: 'none' }
+  | { kind: 'running'; until: number }
+  | { kind: 'later'; date: string; at: number }
+  | { kind: 'none' }
+  | { kind: 'unknown' }
 
 /** Just enough of a line to know when it runs: first and last train of each timetable */
-export type ServiceCalendar = Pick<Line, 'weekly' | 'exceptions'> & {
+export type ServiceCalendar = Pick<Line, 'byDate'> & {
   spans: ([number, number] | null)[]
-}
-
-function spanIndexFor(calendar: ServiceCalendar, date: string) {
-  const exception = calendar.exceptions.find((e) => e.date === date)
-  if (exception) return exception.timetable
-  return calendar.weekly[dayOf(date)]
 }
 
 /** Is any train scheduled right now, and if not, when does service start? */
 export function serviceStatus(calendar: ServiceCalendar, now: ClockNow): ServiceStatus {
   for (let offset = -1; offset < LOOKAHEAD_DAYS; offset++) {
     const date = addDays(now.date, offset)
-    const index = spanIndexFor(calendar, date)
-    const span = index === null ? null : calendar.spans[index]
+    const index = timetableIndexFor(calendar, date)
+    const span = index == null ? null : calendar.spans[index]
     if (!span) continue
     const [first, last] = span
     const minutes = now.minutes - offset * 1440
@@ -94,7 +89,7 @@ export function serviceStatus(calendar: ServiceCalendar, now: ClockNow): Service
     if (minutes > last) continue
     return { kind: 'later', date, at: first }
   }
-  return { kind: 'none' }
+  return { kind: timetableIndexFor(calendar, now.date) === undefined ? 'unknown' : 'none' }
 }
 
 export type TrainPosition = {

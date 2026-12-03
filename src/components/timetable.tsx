@@ -18,7 +18,13 @@ type Props = {
   onDirChange: (dir: DirectionIndex) => void
 }
 
-type DayChoice = { key: string; label: string; note?: string; timetable: number | null; date?: string }
+type DayChoice = {
+  key: string
+  label: string
+  note?: string
+  timetable: number | null | undefined
+  date?: string
+}
 
 const WEEK: DayKey[] = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom']
 const SHORT: Record<DayKey, string> = {
@@ -97,10 +103,11 @@ export function Timetable({ line, now, stationId, onStationChange, dir, onDirCha
   const [choiceKey, setChoiceKey] = useState('hoje')
   const [view, setView] = useState<'hora' | 'grade'>('hora')
   const choice = choices.find((c) => c.key === choiceKey) ?? choices[0]
+  const verifiedDates = Object.keys(line.byDate).sort()
   const isToday = choice?.key === 'hoje'
 
   const direction =
-    choice && choice.timetable !== null ? line.timetables[choice.timetable].directions[dir] : null
+    choice && choice.timetable != null ? line.timetables[choice.timetable].directions[dir] : null
   const times = columnTimes(direction, stationId)
   const terminal = direction?.stationIds.at(-1) === stationId
   const nextTime = isToday && now ? times.find((t) => t >= now.minutes) : undefined
@@ -127,6 +134,12 @@ export function Timetable({ line, now, stationId, onStationChange, dir, onDirCha
           ))}
         </div>
       </div>
+
+      {choice && !choice.date && verifiedDates.length > 0 && (
+        <p className="mb-3 text-sm text-muted">
+          Grade de {formatDate(verifiedDates[0])} a {formatDate(verifiedDates.at(-1)!)}.
+        </p>
+      )}
 
       <div
         className="grid grid-cols-2 gap-1 rounded-xl bg-surface p-1"
@@ -196,7 +209,9 @@ export function Timetable({ line, now, stationId, onStationChange, dir, onDirCha
 
       {!direction ? (
         <p className="mt-6 text-lg">
-          Sem trens programados {choice?.date ? `em ${formatDate(choice.date)}` : 'nesses dias'}.
+          {choice?.date && choice.timetable === undefined
+            ? `A grade de ${formatDate(choice.date)} ainda não foi consultada.`
+            : `Sem trens programados ${choice?.date ? `em ${formatDate(choice.date)}` : 'nesses dias'}.`}
         </p>
       ) : view === 'hora' ? (
         <>

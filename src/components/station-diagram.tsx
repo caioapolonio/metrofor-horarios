@@ -204,7 +204,7 @@ function StationRow({
                         <span className="text-muted">{formatTime(next.minutes)}</span>
                       </>
                     ) : (
-                      <span className="text-muted">sem trens</span>
+                      <span className="text-muted">sem partidas na grade</span>
                     )}
                   </span>
                 )
@@ -276,7 +276,7 @@ function StationDetail({
                   ))}
                 </ol>
               ) : (
-                <p className="mt-1">Sem trens programados nos próximos dias.</p>
+                <p className="mt-1">Sem próximas partidas na grade consultada.</p>
               )}
             </div>
           )

@@ -9,7 +9,8 @@ import { useClock } from '@/lib/use-clock'
 export function describeStatus(calendar: ServiceCalendar, now: ClockNow) {
   const status = serviceStatus(calendar, now)
   if (status.kind === 'running') return { running: true, text: `Operando até ${formatTime(status.until)}` }
-  if (status.kind === 'none') return { running: false, text: 'Sem viagens programadas' }
+  if (status.kind === 'unknown') return { running: false, text: 'Grade ainda não consultada para hoje' }
+  if (status.kind === 'none') return { running: false, text: 'Sem próximas viagens na grade consultada' }
   const at = formatTime(status.at)
   if (status.date === now.date) return { running: false, text: `Começa às ${at}` }
   if (status.date === addDays(now.date, 1)) return { running: false, text: `Volta amanhã às ${at}` }

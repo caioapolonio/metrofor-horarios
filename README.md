@@ -47,7 +47,7 @@ O [site oficial](https://info.metrofor.ce.gov.br/) tem os horários, mas a tabel
 
 ## De onde vêm os dados
 
-**Horários.** O script [`scripts/scrape_schedules.py`](scripts/scrape_schedules.py) faz o mesmo caminho de quem usa o site oficial: escolhe a linha e pede a "Tabela de Horários" em PDF para cada um dos próximos 21 dias. Depois lê a grade do PDF pela posição de cada horário na página. Cada tabela diferente é guardada uma vez só. Cada dia da semana aponta para a tabela que ele costuma ter, e as datas fora do padrão (como o domingo de eleição) ficam registradas como exceções.
+**Horários.** O script [`scripts/scrape_schedules.py`](scripts/scrape_schedules.py) faz o mesmo caminho de quem usa o site oficial: escolhe a linha e pede a "Tabela de Horários" em PDF para o dia da coleta e cada um dos próximos 21 dias. Depois lê a grade do PDF pela posição de cada horário na página. Cada tabela diferente é guardada uma vez só. Cada data consultada aponta para sua própria tabela ou registra a ausência de escala. Os atalhos por dia da semana agrupam as tabelas para consulta. O cálculo do próximo trem usa somente as datas verificadas.
 
 **Traçado e estações.** O script [`scripts/build_geometry.py`](scripts/build_geometry.py) busca no [OpenStreetMap](https://www.openstreetmap.org/) a rota de cada linha, junta os trechos de trilho num único traçado e associa as paradas às estações oficiais.
 

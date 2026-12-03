@@ -140,11 +140,17 @@ export function LineView({ line, calendar, footer }: Props) {
           <ServiceStatus calendar={calendar} className="font-semibold" />
           {now && (
             <span className="text-sm text-muted">
-              {todayIndex === null
-                ? 'Sem operação hoje'
-                : special
-                  ? 'Hoje com horário especial'
-                  : 'Grade normal de hoje'}
+              {todayIndex === undefined ? (
+                <a href="https://info.metrofor.ce.gov.br/" className="underline underline-offset-2">
+                  Consultar o Metrofor
+                </a>
+              ) : todayIndex === null ? (
+                'Sem escala cadastrada hoje'
+              ) : special ? (
+                'Hoje com horário especial'
+              ) : (
+                'Grade de hoje'
+              )}
             </span>
           )}
         </div>
