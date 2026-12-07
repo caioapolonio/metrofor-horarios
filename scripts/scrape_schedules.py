@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pdfplumber>=0.11"]
+# dependencies = ["pdfplumber>=0.11", "requests>=2.32,<3"]
 # ///
 """Fetch the official timetables from info.metrofor.ce.gov.br.
 
@@ -23,15 +23,12 @@ import re
 import sys
 import time
 import unicodedata
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from http.cookiejar import CookieJar
 from pathlib import Path
 
 import pdfplumber
+import requests
 
 BASE = "https://info.metrofor.ce.gov.br"
 UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"
@@ -49,31 +46,30 @@ def norm(s: str) -> str:
 
 class Session:
     def __init__(self) -> None:
-        self.opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(CookieJar())
-        )
+        self.http = requests.Session()
+        self.http.headers["User-Agent"] = UA
 
     def request(self, path: str, data: dict | None = None, referer: str = BASE + "/") -> bytes:
-        body = urllib.parse.urlencode(data).encode() if data is not None else None
-        req = urllib.request.Request(
-            BASE + path, data=body, headers={"User-Agent": UA, "Referer": referer}
-        )
         for attempt in range(3):
             try:
-                with self.opener.open(req, timeout=60) as res:
-                    return res.read()
-            except urllib.error.HTTPError as exc:
-                if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                response = self.http.request(
+                    "GET" if data is None else "POST", BASE + path, data=data,
+                    headers={"Referer": referer}, timeout=(12, 90),
+                )
+                response.raise_for_status()
+                return response.content
+            except requests.HTTPError as exc:
+                if exc.response.status_code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
                     raise
-            except (urllib.error.URLError, TimeoutError, ConnectionError):
+            except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
                 if attempt == 2:
                     raise
-            time.sleep(3 * (attempt + 1))
+            print(f"Retrying {path} (attempt {attempt + 2}/3)", file=sys.stderr)
+            time.sleep(5 * (2 ** attempt))
         raise RuntimeError("Metrofor request failed")
 
     def line_page(self, line_id: int, day: datetime | None = None) -> str:
-        home = self.request("/").decode()
-        token = csrf(home)
+        token = self.http.cookies.get("csrftoken") or csrf(self.request("/").decode())
         return self.request(
             "/horarios",
             {
@@ -233,30 +229,32 @@ def scrape(from_dir: Path | None, weeks: int) -> dict:
                 info_path.write_text(json.dumps(info, ensure_ascii=False))
         print(f"[{line_id}] {info['name']}: {len(info['stations'])} stations", file=sys.stderr)
 
-        def fetch(day: datetime) -> bytes:
-            nonlocal token
-            if from_dir:
-                path = from_dir / f"{line_id}_{day:%Y-%m-%d}.pdf"
-                if path.exists():
-                    return path.read_bytes()
-            if token is None:
-                token = csrf(session.line_page(line_id))
-            data = session.timetable_pdf(line_id, day, token)
-            if from_dir:
-                from_dir.mkdir(parents=True, exist_ok=True)
-                (from_dir / f"{line_id}_{day:%Y-%m-%d}.pdf").write_bytes(data)
-            return data
-
-        # One entry per distinct timetable; None means no service that day
+        # Persist only validated results so another attempt in the same run can resume.
         variants: list[list[dict]] = []
         by_date: dict[str, int | None] = {}
         for day in days:
-            directions = parse_pdf(fetch(day), info["stations"], day)
-            if not directions:
-                confirmation = Session().line_page(line_id, day)
+            stamp = day.strftime("%Y-%m-%d")
+            cache = from_dir / f"{line_id}_{stamp}.pdf" if from_dir else None
+            if cache and cache.exists():
+                data = cache.read_bytes()
+            else:
+                if token is None:
+                    token = csrf(session.line_page(line_id))
+                print(f"[{line_id}] {stamp}", file=sys.stderr)
+                data = session.timetable_pdf(line_id, day, token)
+            directions = parse_pdf(data, info["stations"], day)
+            # A blank PDF alone does not establish that there is no service.
+            confirmed = from_dir / f"{line_id}_{stamp}.empty" if from_dir else None
+            if not directions and not (confirmed and confirmed.exists()):
+                confirmation = session.line_page(line_id, day)
                 if "Escalas não cadastradas" not in confirmation:
-                    raise ValueError(f"unconfirmed empty timetable for line {line_id} on {day:%Y-%m-%d}")
-                by_date[day.strftime("%Y-%m-%d")] = None
+                    raise ValueError(f"unconfirmed empty timetable for line {line_id} on {stamp}")
+                if confirmed:
+                    confirmed.touch()
+            if cache and not cache.exists():
+                cache.write_bytes(data)
+            if not directions:
+                by_date[stamp] = None
                 continue
             digest = hashlib.sha1(json.dumps(directions, sort_keys=True).encode()).hexdigest()
             keys = [hashlib.sha1(json.dumps(v, sort_keys=True).encode()).hexdigest() for v in variants]
