@@ -26,25 +26,42 @@ jobs:
         with:
           enable-cache: false
       - name: Coletar os horários oficiais
+        id: coletar
         run: |
           for espera in 60 180 0; do
             # Fresh directory each day; keep validated PDFs between attempts in this job.
             cache="$RUNNER_TEMP/metrofor-$(TZ=America/Fortaleza date +%F)"
-            if uv run scripts/scrape_schedules.py --from-dir "$cache"; then exit 0; fi
-            if [ "$espera" -eq 0 ]; then exit 1; fi
+            if uv run scripts/scrape_schedules.py --from-dir "$cache"; then
+              echo "nova=1" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$espera" -eq 0 ]; then break; fi
             echo "::warning::Coleta interrompida. Nova tentativa em ${espera}s."
             sleep "$espera"
           done
+          # The scraper only writes on success, so the published timetable is intact.
+          # A short outage of the official site is only a failure when it is about to run out.
+          ate=$(jq -r .validUntil src/data/schedules.json)
+          limite=$(TZ=America/Fortaleza date -d '+7 days' +%F)
+          if [[ "$ate" > "$limite" ]]; then
+            echo "::warning::Site do Metrofor fora do ar. A grade publicada vale até $ate; nova tentativa no próximo agendamento."
+            exit 0
+          fi
+          echo "::error::Site do Metrofor fora do ar e a grade publicada acaba em $ate."
+          exit 1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.coletar.outputs.nova == '1'
         with:
           bun-version-file: package.json
       - name: Verificar a compatibilidade da grade com o site
+        if: steps.coletar.outputs.nova == '1'
         run: |
           bun install --frozen-lockfile
           bun run next typegen
           bun run tsc --noEmit
       - name: Publicar a grade
         id: publicar
+        if: steps.coletar.outputs.nova == '1'
         run: |
           git add -- src/data/schedules.json
           if git diff --cached --quiet; then exit 0; fi
